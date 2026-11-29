@@ -50,7 +50,7 @@ class Rice_management_model extends Model
                     rice_plantings.season, rice_plantings.status,
                     rice_varieties.name AS variety_name, barangays.name AS barangay_name,
                     farms.farm_name,
-                    CONCAT(farmers.first_name, " ", farmers.last_name) AS farmer_name
+                    CONCAT(farmers.first_name, \' \', farmers.last_name) AS farmer_name
              FROM rice_plantings
              INNER JOIN rice_varieties ON rice_varieties.id = rice_plantings.rice_variety_id
              INNER JOIN farmers ON farmers.id = rice_plantings.farmer_id
@@ -172,7 +172,7 @@ class Rice_management_model extends Model
                     submissions.rejection_reason, rice_stages.name AS stage,
                     rice_plantings.farmer_id, rice_plantings.barangay_id,
                     rice_varieties.name AS variety_name,
-                    CONCAT(farmers.first_name, " ", farmers.last_name) AS farmer_name,
+                    CONCAT(farmers.first_name, \' \', farmers.last_name) AS farmer_name,
                     submitter.full_name AS submitted_by_name,
                     reviewer.full_name AS reviewed_by_name
              FROM rice_monitoring_submissions AS submissions
