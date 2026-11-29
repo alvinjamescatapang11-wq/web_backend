@@ -270,7 +270,8 @@ class Crop_livestock_model extends Model
             return [[$alias . '.barangay_id = ?'], [(int) $user['barangay_id']]];
         }
         if ($user['role_slug'] === 'farmer') {
-            return [[$alias . '.farmer_id = ?'], [(int) $user['farmer_id']]];
+            $farmerColumn = $alias === 'farmers' ? 'id' : 'farmer_id';
+            return [[$alias . '.' . $farmerColumn . ' = ?'], [(int) $user['farmer_id']]];
         }
         return [[], []];
     }
