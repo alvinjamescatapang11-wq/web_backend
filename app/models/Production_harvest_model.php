@@ -35,7 +35,7 @@ class Production_harvest_model extends Model
                     production.crop_type_id, production.rice_variety_id,
                     crop_types.name AS crop_name, rice_varieties.name AS variety_name,
                     farms.farm_name, barangays.name AS barangay_name,
-                    CONCAT(farmers.first_name, " ", farmers.last_name) AS farmer_name
+                    CONCAT(farmers.first_name, \' \', farmers.last_name) AS farmer_name
              FROM production
              INNER JOIN farmers ON farmers.id = production.farmer_id
                 AND farmers.barangay_id = production.barangay_id
@@ -60,7 +60,7 @@ class Production_harvest_model extends Model
                     harvests.rice_planting_id, harvests.production_id,
                     harvests.harvested_on, harvests.quantity, harvests.unit,
                     harvests.quality_notes, farms.farm_name, barangays.name AS barangay_name,
-                    CONCAT(farmers.first_name, " ", farmers.last_name) AS farmer_name,
+                    CONCAT(farmers.first_name, \' \', farmers.last_name) AS farmer_name,
                     COALESCE(crop_types.name, rice_varieties.name) AS crop_name
              FROM harvests
              INNER JOIN farmers ON farmers.id = harvests.farmer_id
@@ -89,7 +89,7 @@ class Production_harvest_model extends Model
         $params = array_merge([$yearStart, $yearEnd], $params);
         $rows = $this->db->raw(
             'SELECT barangays.name AS barangay_name,
-                    COALESCE(crop_types.name, rice_varieties.name, "Unspecified commodity") AS commodity,
+                    COALESCE(crop_types.name, rice_varieties.name, \'Unspecified commodity\') AS commodity,
                     harvests.unit, COUNT(*) AS harvest_count,
                     SUM(harvests.quantity) AS total_quantity
              FROM harvests
@@ -172,7 +172,7 @@ class Production_harvest_model extends Model
         $rows = $this->db->raw(
             'SELECT YEAR(harvests.harvested_on) AS year,
                     barangays.name AS barangay_name,
-                    COALESCE(crop_types.name, rice_varieties.name, "Unspecified commodity") AS commodity,
+                    COALESCE(crop_types.name, rice_varieties.name, \'Unspecified commodity\') AS commodity,
                     harvests.unit, COUNT(*) AS harvest_count,
                     SUM(harvests.quantity) AS total_quantity
              FROM harvests

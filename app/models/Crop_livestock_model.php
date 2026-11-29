@@ -36,7 +36,7 @@ class Crop_livestock_model extends Model
                     crop_plantings.status, crop_plantings.notes,
                     crop_types.name AS crop_name, farms.farm_name,
                     barangays.name AS barangay_name,
-                    CONCAT(farmers.first_name, " ", farmers.last_name) AS farmer_name
+                    CONCAT(farmers.first_name, \' \', farmers.last_name) AS farmer_name
              FROM crop_plantings
              INNER JOIN farmers ON farmers.id = crop_plantings.farmer_id
                 AND farmers.barangay_id = crop_plantings.barangay_id
@@ -61,7 +61,7 @@ class Crop_livestock_model extends Model
                     livestock.quantity, livestock.acquired_on, livestock.notes,
                     livestock_categories.name AS category_name, farms.farm_name,
                     barangays.name AS barangay_name,
-                    CONCAT(farmers.first_name, " ", farmers.last_name) AS farmer_name
+                    CONCAT(farmers.first_name, \' \', farmers.last_name) AS farmer_name
              FROM livestock
              INNER JOIN farmers ON farmers.id = livestock.farmer_id
                 AND farmers.barangay_id = livestock.barangay_id
@@ -85,7 +85,7 @@ class Crop_livestock_model extends Model
                     livestock.livestock_category_id, livestock_categories.name AS category_name,
                     livestock.quantity, livestock.farmer_id, livestock.barangay_id,
                     barangays.name AS barangay_name,
-                    CONCAT(farmers.first_name, " ", farmers.last_name) AS farmer_name
+                    CONCAT(farmers.first_name, \' \', farmers.last_name) AS farmer_name
              FROM livestock_health_records AS health
              INNER JOIN livestock ON livestock.id = health.livestock_id
                 AND livestock.barangay_id = health.barangay_id
