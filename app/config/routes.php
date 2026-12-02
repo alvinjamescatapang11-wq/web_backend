@@ -105,6 +105,13 @@ $router->options('/api/farms', 'Auth::options')->middleware('api_cors');
 $router->options('/api/farms/options', 'Auth::options')->middleware('api_cors');
 $router->options('/api/farms/{id}/location', 'Auth::options')->middleware('api_cors');
 $router->options('/api/farms/{id}', 'Auth::options')->middleware('api_cors');
+// Map-driven field work: farm side panel, parcel outlines, batch plantings.
+$router->get('/api/farms/{id}/summary', 'Field_operations::farm_summary')->middleware(['api_cors', 'auth', 'rice_access']);
+$router->patch('/api/farms/{id}/boundary', 'Field_operations::update_boundary')->middleware(['api_cors', 'auth', 'agriculture_staff']);
+$router->post('/api/plantings/batch', 'Field_operations::batch_plantings')->middleware(['api_cors', 'auth', 'agriculture_staff']);
+$router->options('/api/farms/{id}/summary', 'Auth::options')->middleware('api_cors');
+$router->options('/api/farms/{id}/boundary', 'Auth::options')->middleware('api_cors');
+$router->options('/api/plantings/batch', 'Auth::options')->middleware('api_cors');
 $router->get('/api/agriculture/references', 'Crop_livestock::references')->middleware(['api_cors', 'auth', 'agriculture_staff']);
 $router->get('/api/crop-plantings', 'Crop_livestock::crops')->middleware(['api_cors', 'auth', 'rice_access']);
 $router->post('/api/crop-plantings', 'Crop_livestock::create_crop')->middleware(['api_cors', 'auth', 'agriculture_staff']);
@@ -131,6 +138,8 @@ $router->get('/api/analytics/harvest-trend', 'Production_harvest::harvest_analyt
 $router->get('/api/exports/{module}', 'Data_transfer::export')->middleware(['api_cors', 'auth', 'rice_access']);
 $router->get('/api/imports', 'Data_transfer::history')->middleware(['api_cors', 'auth', 'agriculture_staff']);
 $router->post('/api/imports/farmers', 'Data_transfer::import_farmers')->middleware(['api_cors', 'auth', 'agriculture_staff']);
+$router->post('/api/imports/master-list', 'Master_list::import')->middleware(['api_cors', 'auth', 'agriculture_staff']);
+$router->options('/api/imports/master-list', 'Auth::options')->middleware('api_cors');
 $router->post('/api/imports/{module}', 'Data_transfer::import_records')->middleware(['api_cors', 'auth', 'agriculture_staff']);
 $router->options('/api/imports/{module}', 'Auth::options')->middleware('api_cors');
 $router->options('/api/exports/{module}', 'Auth::options')->middleware('api_cors');

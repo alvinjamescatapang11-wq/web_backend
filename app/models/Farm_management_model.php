@@ -18,6 +18,7 @@ class Farm_management_model extends Model
         return $this->db->raw(
             'SELECT farms.id, farms.barangay_id, farms.farmer_id, farms.farm_name,
                     farms.location_description, farms.latitude, farms.longitude,
+                    farms.boundary_geojson,
                     farms.area_hectares, farms.ownership_type, farms.is_sample,
                     barangays.name AS barangay_name,
                     CONCAT(farmers.first_name, \' \', farmers.last_name) AS farmer_name,

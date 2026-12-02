@@ -344,22 +344,109 @@ class Production_harvest_model extends Model
             }
         }
 
-        return $this->insert_audited(
-            $user,
-            (int) $farmer['barangay_id'],
-            'harvests',
-            'INSERT INTO harvests
-                (barangay_id, farmer_id, farm_id, crop_planting_id, rice_planting_id,
-                 production_id, harvested_on, quantity, unit, quality_notes, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [
-                (int) $farmer['barangay_id'], (int) $farmer['id'], (int) $farm['id'],
-                $data['cropPlantingId'], $data['ricePlantingId'], $productionId,
-                $data['harvestedOn'], $data['quantity'], $data['unit'],
-                $data['qualityNotes'], (int) $user['id'],
-            ],
-            ['farmer_id' => (int) $farmer['id'], 'quantity' => $data['quantity'], 'unit' => $data['unit']]
-        );
+        // The commodity comes from the linked planting, or from the crop type /
+        // rice variety sent with the harvest.
+        $cropTypeId = $data['cropTypeId'] ?? null;
+        $riceVarietyId = $data['riceVarietyId'] ?? null;
+        if ($data['cropPlantingId'] !== null) {
+            $cropTypeId = (int) $this->db->raw('SELECT crop_type_id FROM crop_plantings WHERE id = ?', [$data['cropPlantingId']])->fetchColumn();
+            $riceVarietyId = null;
+        } elseif ($data['ricePlantingId'] !== null) {
+            $riceVarietyId = (int) $this->db->raw('SELECT rice_variety_id FROM rice_plantings WHERE id = ?', [$data['ricePlantingId']])->fetchColumn();
+            $cropTypeId = null;
+        } elseif ($cropTypeId !== null && $riceVarietyId !== null) {
+            throw new InvalidArgumentException('Choose a crop type or a rice variety for the harvest, not both.');
+        }
+        if ($cropTypeId !== null && !$this->db->raw('SELECT id FROM crop_types WHERE id = ? AND is_active = 1 AND is_sample = 0', [$cropTypeId])->fetchColumn()) {
+            throw new InvalidArgumentException('The crop type is not active verified reference data.');
+        }
+        if ($riceVarietyId !== null && !$this->db->raw('SELECT id FROM rice_varieties WHERE id = ? AND is_active = 1 AND is_sample = 0', [$riceVarietyId])->fetchColumn()) {
+            throw new InvalidArgumentException('The rice variety is not active verified reference data.');
+        }
+
+        $this->db->transaction();
+        try {
+            // Without an explicit production record, the harvest is added to its
+            // season's production total (created on the first harvest). January to
+            // June harvests belong to the dry season, July to December to the wet season.
+            $autoProduction = false;
+            if ($productionId === null && ($cropTypeId !== null || $riceVarietyId !== null)) {
+                $harvestDate = new DateTimeImmutable($data['harvestedOn']);
+                $year = (int) $harvestDate->format('Y');
+                $season = ((int) $harvestDate->format('n') <= 6 ? 'Dry season ' : 'Wet season ') . $year;
+                $existing = $this->db->raw(
+                    'SELECT id FROM production
+                     WHERE farmer_id = ? AND farm_id = ? AND production_year = ? AND season = ? AND unit = ?
+                       AND ' . ($cropTypeId !== null ? 'crop_type_id = ?' : 'rice_variety_id = ?') . '
+                     ORDER BY id LIMIT 1 FOR UPDATE',
+                    [(int) $farmer['id'], (int) $farm['id'], $year, $season, $data['unit'], $cropTypeId ?? $riceVarietyId]
+                )->fetchColumn();
+                if ($existing) {
+                    $productionId = (int) $existing;
+                    $this->db->raw(
+                        'UPDATE production SET total_quantity = total_quantity + ?, updated_at = UTC_TIMESTAMP() WHERE id = ?',
+                        [$data['quantity'], $productionId]
+                    );
+                } else {
+                    $this->db->raw(
+                        'INSERT INTO production
+                            (barangay_id, farmer_id, farm_id, crop_type_id, rice_variety_id,
+                             production_year, season, total_quantity, unit, notes, created_by)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        [
+                            (int) $farmer['barangay_id'], (int) $farmer['id'], (int) $farm['id'],
+                            $cropTypeId, $riceVarietyId, $year, $season, $data['quantity'], $data['unit'],
+                            'Totalled automatically from harvest records.', (int) $user['id'],
+                        ]
+                    );
+                    $productionId = (int) $this->db->raw('SELECT LAST_INSERT_ID()')->fetchColumn();
+                    (new Audit_logger($this->db))->record(
+                        (int) $user['id'], $user['role_slug'], (int) $farmer['barangay_id'],
+                        'create', 'production', $productionId, null,
+                        ['farmer_id' => (int) $farmer['id'], 'season' => $season, 'source' => 'harvest_total']
+                    );
+                }
+                $autoProduction = true;
+            }
+
+            $this->db->raw(
+                'INSERT INTO harvests
+                    (barangay_id, farmer_id, farm_id, crop_planting_id, rice_planting_id,
+                     production_id, harvested_on, quantity, unit, quality_notes, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [
+                    (int) $farmer['barangay_id'], (int) $farmer['id'], (int) $farm['id'],
+                    $data['cropPlantingId'], $data['ricePlantingId'], $productionId,
+                    $data['harvestedOn'], $data['quantity'], $data['unit'],
+                    $data['qualityNotes'], (int) $user['id'],
+                ]
+            );
+            $harvestId = (int) $this->db->raw('SELECT LAST_INSERT_ID()')->fetchColumn();
+            (new Audit_logger($this->db))->record(
+                (int) $user['id'], $user['role_slug'], (int) $farmer['barangay_id'],
+                'create', 'harvests', $harvestId, null,
+                ['farmer_id' => (int) $farmer['id'], 'quantity' => $data['quantity'], 'unit' => $data['unit'], 'production_id' => $productionId]
+            );
+            // A harvest closes its planting.
+            if ($data['ricePlantingId'] !== null) {
+                $this->db->raw("UPDATE rice_plantings SET status = 'harvested' WHERE id = ?", [$data['ricePlantingId']]);
+            } elseif ($data['cropPlantingId'] !== null) {
+                $this->db->raw("UPDATE crop_plantings SET status = 'harvested' WHERE id = ?", [$data['cropPlantingId']]);
+            }
+            $total = $productionId === null ? null
+                : $this->db->raw('SELECT total_quantity FROM production WHERE id = ?', [$productionId])->fetchColumn();
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            $this->db->roll_back();
+            throw $exception;
+        }
+
+        return [
+            'id' => $harvestId,
+            'productionId' => $productionId,
+            'productionTotal' => $total === null ? null : (float) $total,
+            'productionUpdatedAutomatically' => $autoProduction,
+        ];
     }
 
     private function farmer(array $user, $farmerId)

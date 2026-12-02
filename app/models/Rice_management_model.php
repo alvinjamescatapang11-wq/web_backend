@@ -61,6 +61,13 @@ class Rice_management_model extends Model
              LIMIT ? OFFSET ?',
             array_merge($scopeParams, [$perPage, ($page - 1) * $perPage])
         )->fetchAll(PDO::FETCH_ASSOC);
+        require_once APP_DIR . 'models/Field_operations_model.php';
+        foreach ($data as &$planting) {
+            $planting['estimated_stage'] = $planting['status'] === 'harvested'
+                ? ['id' => 6, 'name' => 'Harvested', 'progress' => 100, 'daysToMaturity' => 0]
+                : Field_operations_model::estimate_rice_stage($planting['planting_date'], $planting['expected_maturity_date']);
+        }
+        unset($planting);
 
         return [
             'data' => $data,

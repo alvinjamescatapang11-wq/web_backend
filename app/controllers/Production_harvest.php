@@ -79,6 +79,10 @@ class Production_harvest extends Controller
             'cropPlantingId' => ($body['cropPlantingId'] ?? '') === '' ? null : $this->positive_integer($body['cropPlantingId']),
             'ricePlantingId' => ($body['ricePlantingId'] ?? '') === '' ? null : $this->positive_integer($body['ricePlantingId']),
             'productionId' => ($body['productionId'] ?? '') === '' ? null : $this->positive_integer($body['productionId']),
+            // Optional commodity for a harvest not linked to a planting; it lets the
+            // season's production total be kept automatically.
+            'cropTypeId' => ($body['cropTypeId'] ?? '') === '' ? null : $this->positive_integer($body['cropTypeId']),
+            'riceVarietyId' => ($body['riceVarietyId'] ?? '') === '' ? null : $this->positive_integer($body['riceVarietyId']),
             'harvestedOn' => $this->date_field($body['harvestedOn'] ?? null, 'harvestedOn'),
             'quantity' => $quantity,
             'unit' => $this->text_field($body['unit'] ?? null, 40, 'unit'),
@@ -89,7 +93,7 @@ class Production_harvest extends Controller
         ) {
             (new Api_response())->error('invalid_harvest', 'Provide a farmer, farm, harvest date, positive quantity, and unit.', 422);
         }
-        foreach (['cropPlantingId', 'ricePlantingId', 'productionId'] as $field) {
+        foreach (['cropPlantingId', 'ricePlantingId', 'productionId', 'cropTypeId', 'riceVarietyId'] as $field) {
             if (($body[$field] ?? '') !== '' && !$data[$field]) {
                 (new Api_response())->error('invalid_' . $field, ucfirst($field) . ' is invalid.', 422);
             }
@@ -97,11 +101,11 @@ class Production_harvest extends Controller
 
         $this->call->model('Production_harvest_model');
         try {
-            $id = $this->Production_harvest_model->create_harvest(Auth_context::user(), $data);
+            $result = $this->Production_harvest_model->create_harvest(Auth_context::user(), $data);
         } catch (InvalidArgumentException $exception) {
             (new Api_response())->error('invalid_harvest', $exception->getMessage(), 422);
         }
-        (new Api_response())->success(['id' => $id], 201);
+        (new Api_response())->success($result, 201);
     }
 
     public function report()
