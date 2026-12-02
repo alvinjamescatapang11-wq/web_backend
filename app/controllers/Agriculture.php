@@ -156,7 +156,7 @@ class Agriculture extends Controller
         $birthDate = isset($body['birthDate']) && is_string($body['birthDate']) ? trim($body['birthDate']) : '';
         if ($birthDate !== '') {
             $date = DateTimeImmutable::createFromFormat('!Y-m-d', $birthDate);
-            if (!$date || $date->format('Y-m-d') !== $birthDate || $birthDate > gmdate('Y-m-d')) {
+            if (!$date || $date->format('Y-m-d') !== $birthDate || $birthDate > (new DateTimeImmutable('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d')) {
                 (new Api_response())->error('invalid_birth_date', 'Provide a valid birth date that is not in the future.', 422);
             }
         }

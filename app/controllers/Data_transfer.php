@@ -344,7 +344,7 @@ class Data_transfer extends Controller
         $birthDate = $row['birthDate'];
         if ($birthDate !== '') {
             $date = DateTimeImmutable::createFromFormat('!Y-m-d', $birthDate);
-            if (!$date || $date->format('Y-m-d') !== $birthDate || $birthDate > gmdate('Y-m-d')) {
+            if (!$date || $date->format('Y-m-d') !== $birthDate || $birthDate > (new DateTimeImmutable('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d')) {
                 return ['error' => 'Birth date must be a valid YYYY-MM-DD date that is not in the future.'];
             }
         }
@@ -408,7 +408,7 @@ class Data_transfer extends Controller
     private function import_date($value, $label)
     {
         $date = DateTimeImmutable::createFromFormat('!Y-m-d', (string) $value);
-        if (!$date || $date->format('Y-m-d') !== $value || $value > gmdate('Y-m-d')) {
+        if (!$date || $date->format('Y-m-d') !== $value || $value > (new DateTimeImmutable('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d')) {
             throw new InvalidArgumentException($label . ' must be a valid YYYY-MM-DD date that is not in the future.');
         }
         return $value;

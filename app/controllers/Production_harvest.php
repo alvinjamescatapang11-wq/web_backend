@@ -42,7 +42,7 @@ class Production_harvest extends Controller
             'notes' => $this->text_field($body['notes'] ?? null, 5000, 'notes'),
         ];
         if (!$data['farmerId'] || !$data['farmId'] || !$data['productionYear'] ||
-            $data['productionYear'] < 1900 || $data['productionYear'] > (int) gmdate('Y') ||
+            $data['productionYear'] < 1900 || $data['productionYear'] > (int) (new DateTimeImmutable('now', new DateTimeZone('Asia/Manila')))->format('Y') ||
             $quantity === null || !$unit
         ) {
             (new Api_response())->error('invalid_production', 'Provide a farmer, farm, valid production year, positive quantity, and unit.', 422);
@@ -110,8 +110,8 @@ class Production_harvest extends Controller
 
     public function report()
     {
-        $year = isset($_GET['year']) ? filter_var($_GET['year'], FILTER_VALIDATE_INT) : (int) gmdate('Y');
-        if ($year === false || $year < 1900 || $year > (int) gmdate('Y')) {
+        $year = isset($_GET['year']) ? filter_var($_GET['year'], FILTER_VALIDATE_INT) : (int) (new DateTimeImmutable('now', new DateTimeZone('Asia/Manila')))->format('Y');
+        if ($year === false || $year < 1900 || $year > (int) (new DateTimeImmutable('now', new DateTimeZone('Asia/Manila')))->format('Y')) {
             (new Api_response())->error('invalid_year', 'Choose a year from 1900 through the current year.', 422);
         }
         $this->call->model('Production_harvest_model');
@@ -162,7 +162,7 @@ class Production_harvest extends Controller
             (new Api_response())->error('invalid_' . $field, ucfirst($field) . ' must be a YYYY-MM-DD date.', 422);
         }
         $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-        if (!$date || $date->format('Y-m-d') !== $value || $value > gmdate('Y-m-d')) {
+        if (!$date || $date->format('Y-m-d') !== $value || $value > (new DateTimeImmutable('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d')) {
             (new Api_response())->error('invalid_' . $field, ucfirst($field) . ' must be a valid past or current date.', 422);
         }
         return $value;

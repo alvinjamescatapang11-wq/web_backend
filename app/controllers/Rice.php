@@ -138,7 +138,7 @@ class Rice extends Controller
             (new Api_response())->error('invalid_' . $field, ucfirst($field) . ' must be a date in YYYY-MM-DD format.', 422);
         }
         $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-        if (!$date || $date->format('Y-m-d') !== $value || $value > gmdate('Y-m-d')) {
+        if (!$date || $date->format('Y-m-d') !== $value || $value > (new DateTimeImmutable('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d')) {
             (new Api_response())->error('invalid_' . $field, ucfirst($field) . ' must be a valid date not in the future.', 422);
         }
         return $value;
