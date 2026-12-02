@@ -116,10 +116,11 @@ class Operations extends Controller
 
     public function calendar_feed($token)
     {
-        if (!is_string($token) || !preg_match('/^[a-f0-9]{64}$/i', $token)) {
+        if (!is_string($token) || !preg_match('/^([a-f0-9]{64})\.ics$/i', $token, $matches)) {
             http_response_code(404);
             exit;
         }
+        $token = $matches[1];
         $this->call->model('Operations_model');
         $events = $this->Operations_model->calendar_feed_events(hash('sha256', strtolower($token)));
         if ($events === false) {

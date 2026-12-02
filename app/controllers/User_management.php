@@ -149,8 +149,18 @@ class User_management extends Controller
             }
             $changes['password'] = $body['password'];
         }
+        if (array_key_exists('fullName', $body)) {
+            $changes['fullName'] = $this->string_field($body, 'fullName', 150, true);
+        }
+        if (array_key_exists('email', $body)) {
+            $email = strtolower($this->string_field($body, 'email', 255, true));
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                (new Api_response())->error('invalid_email', 'Provide a valid email address.', 422);
+            }
+            $changes['email'] = $email;
+        }
         if (!$changes) {
-            (new Api_response())->error('invalid_request', 'Provide account status and/or a new password.', 422);
+            (new Api_response())->error('invalid_request', 'Provide account details, status, or a new password.', 422);
         }
 
         $this->call->model('User_management_model');
@@ -162,6 +172,11 @@ class User_management extends Controller
             );
         } catch (InvalidArgumentException $exception) {
             (new Api_response())->error('invalid_account_update', $exception->getMessage(), 422);
+        } catch (PDOException $exception) {
+            if ((string) $exception->getCode() === '23000') {
+                (new Api_response())->error('duplicate_account', 'That email is already used by another account.', 409);
+            }
+            throw $exception;
         }
         if (!$updated) {
             (new Api_response())->error('not_found', 'The account was not found or cannot be managed.', 404);

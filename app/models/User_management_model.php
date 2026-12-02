@@ -168,7 +168,7 @@ class User_management_model extends Model
     public function update_account(array $actor, $accountId, array $changes)
     {
         $account = $this->db->raw(
-            'SELECT users.id, users.is_active, roles.slug AS role
+            'SELECT users.id, users.is_active, users.full_name, users.email, roles.slug AS role
              FROM users INNER JOIN roles ON roles.id = users.role_id
              WHERE users.id = ? AND users.deleted_at IS NULL
              LIMIT 1',
@@ -176,6 +176,17 @@ class User_management_model extends Model
         )->fetch(PDO::FETCH_ASSOC);
         if (!$account || $account['role'] === 'cao_admin') {
             return false;
+        }
+        $emailChanged = array_key_exists('email', $changes)
+            && strtolower((string) $account['email']) !== $changes['email'];
+        if ($emailChanged) {
+            $duplicate = $this->db->raw(
+                'SELECT id FROM users WHERE LOWER(email) = ? AND id <> ? AND deleted_at IS NULL LIMIT 1',
+                [$changes['email'], $accountId]
+            )->fetch(PDO::FETCH_ASSOC);
+            if ($duplicate) {
+                throw new InvalidArgumentException('That email is already used by another account.');
+            }
         }
         if ((int) $accountId === (int) $actor['id'] && array_key_exists('isActive', $changes) && !$changes['isActive']) {
             throw new InvalidArgumentException('You cannot deactivate your own account.');
@@ -195,8 +206,38 @@ class User_management_model extends Model
             $sets[] = 'password = ?';
             $params[] = $hash;
         }
+        if (array_key_exists('fullName', $changes)) {
+            $sets[] = 'full_name = ?';
+            $params[] = $changes['fullName'];
+        }
+        if ($emailChanged) {
+            // A new email means a different person may sign in with Google,
+            // so the old Google link is removed and must be made again.
+            $sets[] = 'email = ?';
+            $params[] = $changes['email'];
+            $sets[] = 'google_sub = NULL';
+        }
         if (!$sets) {
-            throw new InvalidArgumentException('Provide an account status or new password to update.');
+            throw new InvalidArgumentException('Provide account details, status, or a new password to update.');
+        }
+
+        $isProfileEdit = array_key_exists('fullName', $changes) || array_key_exists('email', $changes);
+        if ($isProfileEdit) {
+            $action = 'account_updated';
+        } elseif (array_key_exists('password', $changes)) {
+            $action = 'password_reset';
+        } else {
+            $action = 'account_status_changed';
+        }
+        $oldValues = ['is_active' => (int) $account['is_active']];
+        $newValues = array_key_exists('isActive', $changes) ? ['is_active' => $changes['isActive'] ? 1 : 0] : [];
+        if (array_key_exists('fullName', $changes)) {
+            $oldValues['full_name'] = $account['full_name'];
+            $newValues['full_name'] = $changes['fullName'];
+        }
+        if ($emailChanged) {
+            $oldValues['email'] = $account['email'];
+            $newValues['email'] = $changes['email'];
         }
 
         $this->db->transaction();
@@ -208,7 +249,8 @@ class User_management_model extends Model
             );
             if (
                 (array_key_exists('isActive', $changes) && !$changes['isActive']) ||
-                array_key_exists('password', $changes)
+                array_key_exists('password', $changes) ||
+                $emailChanged
             ) {
                 $this->db->raw(
                     'UPDATE user_sessions SET revoked_at = UTC_TIMESTAMP()
@@ -221,11 +263,11 @@ class User_management_model extends Model
                 (int) $actor['id'],
                 $actor['role_slug'],
                 null,
-                array_key_exists('password', $changes) ? 'password_reset' : 'account_status_changed',
+                $action,
                 'user_administration',
                 $accountId,
-                ['is_active' => (int) $account['is_active']],
-                array_key_exists('isActive', $changes) ? ['is_active' => $changes['isActive'] ? 1 : 0] : null
+                $oldValues,
+                $newValues ?: null
             );
             $this->db->commit();
             return true;

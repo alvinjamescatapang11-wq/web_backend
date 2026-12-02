@@ -152,7 +152,9 @@ $router->get('/api/calendar', 'Operations::calendar')->middleware(['api_cors', '
 $router->post('/api/calendar', 'Operations::create_calendar_event')->middleware(['api_cors', 'auth', 'agriculture_staff']);
 $router->post('/api/calendar/feed-token', 'Operations::create_calendar_feed_token')->middleware(['api_cors', 'auth', 'rice_access']);
 $router->delete('/api/calendar/feed-token', 'Operations::revoke_calendar_feed_token')->middleware(['api_cors', 'auth', 'rice_access']);
-$router->get('/api/calendar/feed/{token}.ics', 'Operations::calendar_feed');
+// The router only matches a parameter that fills a whole path segment, so the
+// ".ics" suffix is captured with the token and removed in the controller.
+$router->get('/api/calendar/feed/{token}', 'Operations::calendar_feed');
 $router->options('/api/calendar/feed-token', 'Auth::options')->middleware('api_cors');
 $router->get('/api/admin/audit-logs', 'Operations::audit_logs')->middleware(['api_cors', 'auth', 'cao_admin']);
 $router->options('/api/notifications', 'Auth::options')->middleware('api_cors');
@@ -184,6 +186,7 @@ $router->options('/api/admin/users/{id}', 'Auth::options')->middleware('api_cors
 $router->get('/__cli/migrate', 'System::migrate');
 $router->get('/__cli/seed-admin', 'System::seed_admin');
 $router->get('/__cli/send-mail', 'System::send_mail');
+$router->post('/api/system/send-mail', 'System::send_mail_http');
 
 $router->get('/login', 'Dashboard::index');
 $router->get('/reset-password', 'Dashboard::index');

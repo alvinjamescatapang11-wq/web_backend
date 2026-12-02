@@ -29,6 +29,42 @@ class System extends Controller
         echo 'Sent: ' . $result['sent'] . '; failed/retried: ' . $result['failed'] . PHP_EOL;
     }
 
+    /**
+     * HTTP trigger for the mail worker, for hosts without scheduled jobs
+     * (for example Render's free plan). An external scheduler such as
+     * cron-job.org calls POST /api/system/send-mail with the header
+     * "X-Worker-Secret: <MAIL_WORKER_SECRET>". Without a configured secret
+     * of at least 32 characters the endpoint stays disabled (404).
+     */
+    public function send_mail_http()
+    {
+        require_once APP_DIR . 'libraries/Api_response.php';
+        $secret = getenv('MAIL_WORKER_SECRET') ?: '';
+        if (strlen($secret) < 32) {
+            http_response_code(404);
+            exit;
+        }
+        $provided = isset($_SERVER['HTTP_X_WORKER_SECRET']) ? (string) $_SERVER['HTTP_X_WORKER_SECRET'] : '';
+        if (!hash_equals($secret, $provided)) {
+            (new Api_response())->error('forbidden', 'Invalid worker secret.', 403);
+        }
+        if (
+            (getenv('DB_HOST') ?: '') === '' ||
+            (getenv('DB_USERNAME') ?: '') === '' ||
+            (getenv('DB_NAME') ?: '') === ''
+        ) {
+            (new Api_response())->error('database_not_configured', 'The backend database is not configured.', 503);
+        }
+
+        $this->call->model('Mail_outbox_model');
+        try {
+            $result = $this->Mail_outbox_model->send_pending();
+        } catch (RuntimeException $exception) {
+            (new Api_response())->error('mail_not_configured', $exception->getMessage(), 503);
+        }
+        (new Api_response())->success($result);
+    }
+
     private function require_cli()
     {
         if (!defined('IS_CLI') || IS_CLI !== true) {

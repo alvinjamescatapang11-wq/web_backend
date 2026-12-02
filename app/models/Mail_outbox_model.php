@@ -11,37 +11,51 @@ class Mail_outbox_model extends Model
         lava_instance()->call->database();
     }
 
+    /**
+     * Sends queued email through one of two drivers:
+     * - "brevo": Brevo's HTTPS API (port 443). Use this on hosts that block
+     *   SMTP ports, such as Render's free plan.
+     * - "smtp": PHPMailer over SMTP (for example Gmail on port 587), for local
+     *   or paid hosting.
+     * MAIL_DRIVER picks the driver; if it is empty, Brevo is used when
+     * BREVO_API_KEY is set, otherwise SMTP.
+     */
     public function send_pending($limit = 20)
     {
-        $host = getenv('MAIL_HOST') ?: 'smtp.gmail.com';
-        $port = (int) (getenv('MAIL_PORT') ?: 587);
-        $username = getenv('MAIL_USERNAME') ?: '';
-        $password = getenv('MAIL_PASSWORD') ?: '';
-        $fromEmail = getenv('MAIL_FROM_EMAIL') ?: $username;
         $fromName = getenv('MAIL_FROM_NAME') ?: 'AGRI-TRACK';
-        if ($username === '' || $password === '' || $fromEmail === '' || $port < 1 || $port > 65535) {
-            throw new RuntimeException('Configure MAIL_USERNAME, MAIL_PASSWORD, MAIL_FROM_EMAIL, and MAIL_PORT before sending queued email.');
-        }
+        $driver = strtolower(getenv('MAIL_DRIVER') ?: ((getenv('BREVO_API_KEY') ?: '') !== '' ? 'brevo' : 'smtp'));
 
-        $autoload = dirname(APP_DIR) . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'autoload.php';
-        if (!is_file($autoload)) {
-            throw new RuntimeException('Install backend Composer dependencies before sending queued email.');
-        }
-        require_once $autoload;
-        if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class)) {
-            throw new RuntimeException('PHPMailer is not installed. Run composer install in the backend directory.');
-        }
-
-        $limit = max(1, min(100, (int) $limit));
-        $sent = 0;
-        $failed = 0;
-        for ($count = 0; $count < $limit; $count++) {
-            $job = $this->claim_next();
-            if (!$job) {
-                break;
+        if ($driver === 'brevo') {
+            $apiKey = getenv('BREVO_API_KEY') ?: '';
+            $fromEmail = getenv('MAIL_FROM_EMAIL') ?: '';
+            if ($apiKey === '' || !filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
+                throw new RuntimeException('Configure BREVO_API_KEY and MAIL_FROM_EMAIL (a sender verified in Brevo) before sending queued email.');
+            }
+            if (!function_exists('curl_init')) {
+                throw new RuntimeException('The PHP curl extension is required to send email through Brevo.');
+            }
+            $send = function (array $job) use ($apiKey, $fromEmail, $fromName) {
+                $this->send_with_brevo($apiKey, $fromEmail, $fromName, $job);
+            };
+        } elseif ($driver === 'smtp') {
+            $host = getenv('MAIL_HOST') ?: 'smtp.gmail.com';
+            $port = (int) (getenv('MAIL_PORT') ?: 587);
+            $username = getenv('MAIL_USERNAME') ?: '';
+            $password = getenv('MAIL_PASSWORD') ?: '';
+            $fromEmail = getenv('MAIL_FROM_EMAIL') ?: $username;
+            if ($username === '' || $password === '' || $fromEmail === '' || $port < 1 || $port > 65535) {
+                throw new RuntimeException('Configure MAIL_USERNAME, MAIL_PASSWORD, MAIL_FROM_EMAIL, and MAIL_PORT before sending queued email.');
             }
 
-            try {
+            $autoload = dirname(APP_DIR) . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'autoload.php';
+            if (!is_file($autoload)) {
+                throw new RuntimeException('Install backend Composer dependencies before sending queued email.');
+            }
+            require_once $autoload;
+            if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class)) {
+                throw new RuntimeException('PHPMailer is not installed. Run composer install in the backend directory.');
+            }
+            $send = function (array $job) use ($host, $port, $username, $password, $fromEmail, $fromName) {
                 $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
                 $mail->isSMTP();
                 $mail->Host = $host;
@@ -58,6 +72,22 @@ class Mail_outbox_model extends Model
                 $mail->Body = $job['body'];
                 $mail->isHTML(false);
                 $mail->send();
+            };
+        } else {
+            throw new RuntimeException('MAIL_DRIVER must be "brevo" or "smtp".');
+        }
+
+        $limit = max(1, min(100, (int) $limit));
+        $sent = 0;
+        $failed = 0;
+        for ($count = 0; $count < $limit; $count++) {
+            $job = $this->claim_next();
+            if (!$job) {
+                break;
+            }
+
+            try {
+                $send($job);
                 $this->mark_sent($job);
                 $sent++;
             } catch (Throwable $exception) {
@@ -67,6 +97,41 @@ class Mail_outbox_model extends Model
         }
 
         return ['sent' => $sent, 'failed' => $failed];
+    }
+
+    private function send_with_brevo($apiKey, $fromEmail, $fromName, array $job)
+    {
+        $payload = json_encode([
+            'sender' => ['email' => $fromEmail, 'name' => $fromName],
+            'to' => [['email' => $job['recipient']]],
+            'subject' => $job['subject'],
+            'textContent' => $job['body'],
+        ], JSON_THROW_ON_ERROR);
+
+        $curl = curl_init('https://api.brevo.com/v3/smtp/email');
+        curl_setopt_array($curl, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $payload,
+            CURLOPT_HTTPHEADER => [
+                'accept: application/json',
+                'content-type: application/json',
+                'api-key: ' . $apiKey,
+            ],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT => 20,
+        ]);
+        $response = curl_exec($curl);
+        $status = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
+        $error = curl_error($curl);
+        curl_close($curl);
+
+        if ($response === false) {
+            throw new RuntimeException('Brevo request failed: ' . $error);
+        }
+        if ($status < 200 || $status >= 300) {
+            throw new RuntimeException('Brevo rejected the email (HTTP ' . $status . '): ' . substr((string) $response, 0, 300));
+        }
     }
 
     private function claim_next()
