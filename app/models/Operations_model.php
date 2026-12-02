@@ -203,7 +203,7 @@ class Operations_model extends Model
             $where[] = '(calendar_events.barangay_id IS NULL OR calendar_events.barangay_id = ?)';
             $params[] = (int) $user['barangay_id'];
         }
-        return $this->db->raw(
+        $events = $this->db->raw(
             'SELECT calendar_events.id, calendar_events.barangay_id, calendar_events.title,
                     calendar_events.description, calendar_events.event_type,
                     calendar_events.starts_at, calendar_events.ends_at,
@@ -214,6 +214,12 @@ class Operations_model extends Model
              ORDER BY calendar_events.starts_at DESC LIMIT 200',
             $params
         )->fetchAll(PDO::FETCH_ASSOC);
+
+        $events = array_merge($events, $this->system_schedule_events($user));
+        usort($events, function ($a, $b) {
+            return strcmp((string) $b['starts_at'], (string) $a['starts_at']);
+        });
+        return $events;
     }
 
     public function create_calendar_feed_token(array $user, $tokenHash)
@@ -276,7 +282,7 @@ class Operations_model extends Model
             $where[] = '(calendar_events.barangay_id IS NULL OR calendar_events.barangay_id = ?)';
             $params[] = (int) $user['barangay_id'];
         }
-        return $this->db->raw(
+        $events = $this->db->raw(
             'SELECT calendar_events.id, calendar_events.title, calendar_events.description,
                     calendar_events.event_type, calendar_events.starts_at, calendar_events.ends_at,
                     barangays.name AS barangay_name
@@ -286,6 +292,121 @@ class Operations_model extends Model
              ORDER BY calendar_events.starts_at ASC LIMIT 500',
             $params
         )->fetchAll(PDO::FETCH_ASSOC);
+
+        return array_merge($events, $this->system_schedule_events($user));
+    }
+
+    /**
+     * Calendar entries generated from the system's own records, so the
+     * calendar and the Google Calendar feed follow the farm work itself:
+     * rice planting and expected maturity, crop planting and expected
+     * harvest, and livestock health treatments that are due. Entries are
+     * all-day, limited to 60 days back and 365 days ahead, and scoped like
+     * the records: CAO roles see every barangay, barangay personnel see their
+     * barangay, and farmers see only their own records.
+     */
+    private function system_schedule_events(array $user)
+    {
+        $role = $user['role_slug'];
+        $scopeSql = '';
+        $scopeParams = [];
+        if ($role === 'barangay_personnel') {
+            $scopeSql = ' AND %s.barangay_id = ?';
+            $scopeParams = [(int) $user['barangay_id']];
+        } elseif ($role === 'farmer') {
+            $scopeSql = ' AND %s.farmer_id IN (SELECT id FROM farmers WHERE user_id = ? AND deleted_at IS NULL)';
+            $scopeParams = [(int) $user['id']];
+        } elseif (!in_array($role, ['cao_admin', 'cao_staff'], true)) {
+            return [];
+        }
+        $window = ' BETWEEN UTC_DATE() - INTERVAL 60 DAY AND UTC_DATE() + INTERVAL 365 DAY';
+        $farmerName = "TRIM(CONCAT_WS(' ', farmers.first_name, farmers.last_name))";
+        $riceMaturity = 'COALESCE(rp.expected_maturity_date, rp.planting_date + INTERVAL rv.growth_duration_days DAY)';
+
+        $sources = [
+            [
+                'sql' => "SELECT rp.id, rp.barangay_id, b.name AS barangay_name, rp.planting_date AS day,
+                                 rv.name AS item, rp.area_hectares, rp.status, $farmerName AS farmer_name
+                          FROM rice_plantings rp
+                          INNER JOIN rice_varieties rv ON rv.id = rp.rice_variety_id
+                          INNER JOIN farmers ON farmers.id = rp.farmer_id
+                          LEFT JOIN barangays b ON b.id = rp.barangay_id
+                          WHERE rp.deleted_at IS NULL AND rp.planting_date $window" . sprintf($scopeSql, 'rp'),
+                'key' => 'rice-planting', 'type' => 'Rice planting', 'title' => 'Rice planting: %s',
+            ],
+            [
+                'sql' => "SELECT rp.id, rp.barangay_id, b.name AS barangay_name, $riceMaturity AS day,
+                                 rv.name AS item, rp.area_hectares, rp.status, $farmerName AS farmer_name
+                          FROM rice_plantings rp
+                          INNER JOIN rice_varieties rv ON rv.id = rp.rice_variety_id
+                          INNER JOIN farmers ON farmers.id = rp.farmer_id
+                          LEFT JOIN barangays b ON b.id = rp.barangay_id
+                          WHERE rp.deleted_at IS NULL AND $riceMaturity $window" . sprintf($scopeSql, 'rp'),
+                'key' => 'rice-maturity', 'type' => 'Expected rice harvest', 'title' => 'Expected rice harvest: %s',
+            ],
+            [
+                'sql' => "SELECT cp.id, cp.barangay_id, b.name AS barangay_name, cp.planting_date AS day,
+                                 ct.name AS item, cp.area_hectares, cp.status, $farmerName AS farmer_name
+                          FROM crop_plantings cp
+                          INNER JOIN crop_types ct ON ct.id = cp.crop_type_id
+                          INNER JOIN farmers ON farmers.id = cp.farmer_id
+                          LEFT JOIN barangays b ON b.id = cp.barangay_id
+                          WHERE cp.deleted_at IS NULL AND cp.planting_date $window" . sprintf($scopeSql, 'cp'),
+                'key' => 'crop-planting', 'type' => 'Crop planting', 'title' => 'Crop planting: %s',
+            ],
+            [
+                'sql' => "SELECT cp.id, cp.barangay_id, b.name AS barangay_name, cp.expected_harvest_date AS day,
+                                 ct.name AS item, cp.area_hectares, cp.status, $farmerName AS farmer_name
+                          FROM crop_plantings cp
+                          INNER JOIN crop_types ct ON ct.id = cp.crop_type_id
+                          INNER JOIN farmers ON farmers.id = cp.farmer_id
+                          LEFT JOIN barangays b ON b.id = cp.barangay_id
+                          WHERE cp.deleted_at IS NULL AND cp.expected_harvest_date $window" . sprintf($scopeSql, 'cp'),
+                'key' => 'crop-harvest', 'type' => 'Expected crop harvest', 'title' => 'Expected harvest: %s',
+            ],
+            [
+                'sql' => "SELECT h.id, h.barangay_id, b.name AS barangay_name, h.next_due_on AS day,
+                                 CONCAT(h.record_type, ' - ', lc.name) AS item, NULL AS area_hectares, NULL AS status,
+                                 $farmerName AS farmer_name
+                          FROM livestock_health_records h
+                          INNER JOIN livestock l ON l.id = h.livestock_id
+                          INNER JOIN livestock_categories lc ON lc.id = l.livestock_category_id
+                          INNER JOIN farmers ON farmers.id = l.farmer_id
+                          LEFT JOIN barangays b ON b.id = h.barangay_id
+                          WHERE l.deleted_at IS NULL AND h.next_due_on $window" . sprintf($scopeSql, 'l'),
+                'key' => 'livestock-due', 'type' => 'Livestock health due', 'title' => 'Livestock health due: %s',
+            ],
+        ];
+
+        $events = [];
+        foreach ($sources as $source) {
+            $rows = $this->db->raw($source['sql'] . ' LIMIT 300', $scopeParams)->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($rows as $row) {
+                if (!$row['day']) {
+                    continue;
+                }
+                $details = ['Farmer: ' . $row['farmer_name']];
+                if ($row['area_hectares'] !== null) {
+                    $details[] = 'Area: ' . rtrim(rtrim((string) $row['area_hectares'], '0'), '.') . ' ha';
+                }
+                if ($row['status']) {
+                    $details[] = 'Status: ' . $row['status'];
+                }
+                $events[] = [
+                    'id' => $source['key'] . '-' . (int) $row['id'],
+                    'barangay_id' => $row['barangay_id'],
+                    'title' => sprintf($source['title'], $row['item']),
+                    'description' => implode("\n", $details),
+                    'event_type' => $source['type'],
+                    'starts_at' => $row['day'] . ' 00:00:00',
+                    'ends_at' => null,
+                    'barangay_name' => $row['barangay_name'],
+                    'all_day' => true,
+                    'source' => 'system',
+                ];
+            }
+        }
+        return $events;
     }
 
     public function create_calendar_event(array $user, array $data)

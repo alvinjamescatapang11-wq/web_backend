@@ -138,14 +138,28 @@ class Operations extends Controller
             'X-WR-TIMEZONE:Asia/Manila',
         ];
         foreach ($events as $event) {
-            $start = $this->ics_datetime($event['starts_at']);
-            if ($start === null) continue;
-            $lines[] = 'BEGIN:VEVENT';
-            $lines[] = 'UID:' . (int) $event['id'] . '@agri-track';
-            $lines[] = 'DTSTAMP:' . gmdate('Ymd\THis\Z');
-            $lines[] = 'DTSTART:' . $start;
-            $end = $event['ends_at'] ? $this->ics_datetime($event['ends_at']) : null;
-            if ($end !== null) $lines[] = 'DTEND:' . $end;
+            $isAllDay = !empty($event['all_day']);
+            if ($isAllDay) {
+                // Dates generated from farm records (plantings, expected
+                // harvests, livestock health due dates) are all-day entries.
+                $day = DateTimeImmutable::createFromFormat('!Y-m-d', substr((string) $event['starts_at'], 0, 10));
+                if (!$day) continue;
+                $lines[] = 'BEGIN:VEVENT';
+                $lines[] = 'UID:' . preg_replace('/[^a-z0-9-]/', '', (string) $event['id']) . '@agri-track';
+                $lines[] = 'DTSTAMP:' . gmdate('Ymd\THis\Z');
+                $lines[] = 'DTSTART;VALUE=DATE:' . $day->format('Ymd');
+                $lines[] = 'DTEND;VALUE=DATE:' . $day->modify('+1 day')->format('Ymd');
+                $lines[] = 'TRANSP:TRANSPARENT';
+            } else {
+                $start = $this->ics_datetime($event['starts_at']);
+                if ($start === null) continue;
+                $lines[] = 'BEGIN:VEVENT';
+                $lines[] = 'UID:' . (int) $event['id'] . '@agri-track';
+                $lines[] = 'DTSTAMP:' . gmdate('Ymd\THis\Z');
+                $lines[] = 'DTSTART:' . $start;
+                $end = $event['ends_at'] ? $this->ics_datetime($event['ends_at']) : null;
+                if ($end !== null) $lines[] = 'DTEND:' . $end;
+            }
             $lines[] = 'SUMMARY:' . $this->ics_escape($event['title']);
             $description = trim((string) $event['description']);
             if ($event['barangay_name']) $description .= ($description === '' ? '' : "\n") . 'Barangay: ' . $event['barangay_name'];
