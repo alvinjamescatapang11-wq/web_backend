@@ -260,6 +260,173 @@ class Field_operations_model extends Model
         return (bool) $this->db->raw($sql, [(int) $farmId, $plantingDate, (int) $commodityId])->fetchColumn();
     }
 
+    /** "Dry season 2026-2027" -> "Dry season 2027-2028"; "Wet season 2026" -> "Wet season 2027". */
+    public static function next_season($season)
+    {
+        if (!preg_match('/^(Dry|Wet) season (\d{4})(?:-(\d{4}))?$/i', trim((string) $season), $m)) {
+            return null;
+        }
+        $label = ucfirst(strtolower($m[1])) . ' season ' . ((int) $m[2] + 1);
+        return isset($m[3]) && $m[3] !== '' ? $label . '-' . ((int) $m[3] + 1) : $label;
+    }
+
+    /** Seasons that have plantings in the user's scope, newest first, with counts. */
+    public function planting_seasons(array $user)
+    {
+        [$riceScope, $riceParams] = $this->scope($user, 'rice_plantings');
+        [$cropScope, $cropParams] = $this->scope($user, 'crop_plantings');
+        $rows = $this->db->raw(
+            'SELECT season, SUM(rice) AS rice, SUM(crop) AS crop FROM (
+                SELECT season, COUNT(*) AS rice, 0 AS crop FROM rice_plantings
+                WHERE deleted_at IS NULL AND season IS NOT NULL' . ($riceScope ? ' AND ' . implode(' AND ', $riceScope) : '') . '
+                GROUP BY season
+                UNION ALL
+                SELECT season, 0, COUNT(*) FROM crop_plantings
+                WHERE deleted_at IS NULL AND season IS NOT NULL' . ($cropScope ? ' AND ' . implode(' AND ', $cropScope) : '') . '
+                GROUP BY season
+             ) seasons GROUP BY season',
+            array_merge($riceParams, $cropParams)
+        )->fetchAll(PDO::FETCH_ASSOC);
+        $seasons = [];
+        foreach ($rows as $row) {
+            $seasons[] = [
+                'season' => $row['season'],
+                'nextSeason' => self::next_season($row['season']),
+                'ricePlantings' => (int) $row['rice'],
+                'cropPlantings' => (int) $row['crop'],
+            ];
+        }
+        usort($seasons, static function ($a, $b) {
+            preg_match('/(\d{4})/', $a['season'], $ya);
+            preg_match('/(\d{4})/', $b['season'], $yb);
+            return [(int) ($yb[1] ?? 0), $b['season']] <=> [(int) ($ya[1] ?? 0), $a['season']];
+        });
+        return $seasons;
+    }
+
+    /**
+     * Copies a season's rice and crop plantings to the same season next year:
+     * same farm, variety or crop and day of the year, with maturity recalculated.
+     * Farms that already have a planting of that kind in the new season are
+     * skipped. Without $commit nothing is saved and the plan is returned.
+     */
+    public function copy_season(array $user, $fromSeason, $barangayId, $commit)
+    {
+        $toSeason = self::next_season($fromSeason);
+        if ($toSeason === null) {
+            throw new InvalidArgumentException('Only seasons named like "Dry season 2026-2027" or "Wet season 2026" can be copied.');
+        }
+        $plans = [];
+        $skipped = [];
+        foreach (['rice', 'crop'] as $type) {
+            $table = $type === 'rice' ? 'rice_plantings' : 'crop_plantings';
+            [$scope, $params] = $this->scope($user, $table);
+            $where = [$table . '.deleted_at IS NULL', $table . '.season = ?', 'farms.deleted_at IS NULL',
+                'farmers.is_active = 1', 'farmers.deleted_at IS NULL'];
+            $values = [$fromSeason];
+            if ($barangayId) {
+                $where[] = $table . '.barangay_id = ?';
+                $values[] = (int) $barangayId;
+            }
+            $commodity = $type === 'rice'
+                ? 'rice_varieties.name AS commodity, rice_varieties.growth_duration_days AS growth_days, rice_varieties.is_active AS commodity_active, rice_varieties.is_sample AS commodity_sample, ' . $table . '.rice_variety_id AS commodity_id, NULL AS expected_harvest_date'
+                : 'crop_types.name AS commodity, NULL AS growth_days, crop_types.is_active AS commodity_active, crop_types.is_sample AS commodity_sample, ' . $table . '.crop_type_id AS commodity_id, ' . $table . '.expected_harvest_date';
+            $join = $type === 'rice'
+                ? 'INNER JOIN rice_varieties ON rice_varieties.id = rice_plantings.rice_variety_id'
+                : 'INNER JOIN crop_types ON crop_types.id = crop_plantings.crop_type_id';
+            $rows = $this->db->raw(
+                'SELECT ' . $table . '.id, ' . $table . '.barangay_id, ' . $table . '.farmer_id, ' . $table . '.farm_id,
+                        ' . $table . '.planting_date, ' . $table . '.area_hectares, farms.area_hectares AS farm_area,
+                        farms.farm_name, barangays.name AS barangay_name,
+                        CONCAT(farmers.first_name, \' \', farmers.last_name) AS farmer_name, ' . $commodity . '
+                 FROM ' . $table . '
+                 INNER JOIN farms ON farms.id = ' . $table . '.farm_id
+                 INNER JOIN farmers ON farmers.id = ' . $table . '.farmer_id
+                 INNER JOIN barangays ON barangays.id = ' . $table . '.barangay_id
+                 ' . $join . '
+                 WHERE ' . implode(' AND ', array_merge($where, $scope)) . '
+                 ORDER BY barangays.name, farms.farm_name',
+                array_merge($values, $params)
+            )->fetchAll(PDO::FETCH_ASSOC);
+            $already = [];
+            if ($rows) {
+                $farmIds = array_values(array_unique(array_map('intval', array_column($rows, 'farm_id'))));
+                foreach ($this->db->raw(
+                    'SELECT DISTINCT farm_id FROM ' . $table . ' WHERE deleted_at IS NULL AND season = ? AND farm_id IN ('
+                    . implode(',', array_fill(0, count($farmIds), '?')) . ')',
+                    array_merge([$toSeason], $farmIds)
+                )->fetchAll(PDO::FETCH_COLUMN) as $farmId) {
+                    $already[(int) $farmId] = true;
+                }
+            }
+            foreach ($rows as $row) {
+                $label = ['type' => $type, 'farm' => $row['farm_name'], 'farmer' => $row['farmer_name'], 'barangay' => $row['barangay_name'], 'commodity' => $row['commodity']];
+                if (isset($already[(int) $row['farm_id']])) {
+                    $skipped[] = $label + ['reason' => 'Already has a ' . $type . ' planting in ' . $toSeason . '.'];
+                    continue;
+                }
+                if (!(int) $row['commodity_active'] || (int) $row['commodity_sample'] || ($type === 'rice' && !(int) $row['growth_days'])) {
+                    $skipped[] = $label + ['reason' => 'The ' . ($type === 'rice' ? 'rice variety' : 'crop') . ' is no longer active.'];
+                    continue;
+                }
+                $date = self::add_year($row['planting_date']);
+                $plans[] = $label + [
+                    'barangayId' => (int) $row['barangay_id'], 'farmerId' => (int) $row['farmer_id'], 'farmId' => (int) $row['farm_id'],
+                    'commodityId' => (int) $row['commodity_id'], 'fromDate' => $row['planting_date'], 'plantingDate' => $date,
+                    'maturityDate' => $type === 'rice' ? (new DateTimeImmutable($date))->modify('+' . (int) $row['growth_days'] . ' days')->format('Y-m-d') : null,
+                    'expectedHarvestDate' => $type === 'crop' && $row['expected_harvest_date'] ? self::add_year($row['expected_harvest_date']) : null,
+                    'area' => $row['farm_area'] !== null ? (float) $row['farm_area'] : ($row['area_hectares'] !== null ? (float) $row['area_hectares'] : null),
+                ];
+            }
+        }
+
+        if ($commit && $plans) {
+            $userId = (int) $user['id'];
+            $note = 'Copied from ' . $fromSeason . '.';
+            $this->db->transaction();
+            try {
+                foreach (['rice', 'crop'] as $type) {
+                    $rows = array_values(array_filter($plans, static function ($plan) use ($type) { return $plan['type'] === $type; }));
+                    foreach (array_chunk($rows, 200) as $chunk) {
+                        $values = [];
+                        foreach ($chunk as $plan) {
+                            array_push($values, $plan['barangayId'], $plan['farmerId'], $plan['farmId'], $plan['commodityId'], $plan['plantingDate'],
+                                $type === 'rice' ? $plan['maturityDate'] : $plan['expectedHarvestDate'], $plan['area'], $toSeason, $note, $userId);
+                        }
+                        $columns = $type === 'rice'
+                            ? '(barangay_id, farmer_id, farm_id, rice_variety_id, planting_date, expected_maturity_date, area_hectares, season, notes, created_by)'
+                            : '(barangay_id, farmer_id, farm_id, crop_type_id, planting_date, expected_harvest_date, area_hectares, season, notes, created_by)';
+                        $this->db->raw(
+                            'INSERT INTO ' . ($type === 'rice' ? 'rice_plantings' : 'crop_plantings') . ' ' . $columns . ' VALUES '
+                            . implode(', ', array_fill(0, count($chunk), '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')),
+                            $values
+                        );
+                    }
+                }
+                (new Audit_logger($this->db))->record(
+                    $userId, $user['role_slug'], $barangayId ? (int) $barangayId : ($user['barangay_id'] === null ? null : (int) $user['barangay_id']),
+                    'copy_season', 'plantings', null,
+                    ['season' => $fromSeason],
+                    ['season' => $toSeason, 'created' => count($plans), 'skipped' => count($skipped)]
+                );
+                $this->db->commit();
+            } catch (Throwable $exception) {
+                $this->db->roll_back();
+                throw $exception;
+            }
+        }
+
+        return ['fromSeason' => $fromSeason, 'toSeason' => $toSeason, 'committed' => (bool) $commit, 'plantings' => $plans, 'skipped' => $skipped];
+    }
+
+    private static function add_year($date)
+    {
+        $value = new DateTimeImmutable($date);
+        $next = $value->modify('+1 year');
+        // Feb 29 has no match next year; use Feb 28.
+        return $next->format('m-d') !== $value->format('m-d') ? $value->modify('last day of February next year')->format('Y-m-d') : $next->format('Y-m-d');
+    }
+
     /** Area of a small lat/lng polygon in hectares (local equirectangular projection). */
     private static function ring_area_hectares(array $ring)
     {

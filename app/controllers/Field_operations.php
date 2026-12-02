@@ -146,6 +146,34 @@ class Field_operations extends Controller
         (new Api_response())->success(['created' => $created, 'skipped' => $skipped], $created ? 201 : 200);
     }
 
+    public function planting_seasons()
+    {
+        $this->call->model('Field_operations_model');
+        (new Api_response())->success($this->Field_operations_model->planting_seasons(Auth_context::user()));
+    }
+
+    /** POST { fromSeason, barangayId?, commit } — preview, then copy a season forward. */
+    public function copy_season()
+    {
+        $body = $this->request->json();
+        $fromSeason = is_array($body) && isset($body['fromSeason']) && is_string($body['fromSeason']) ? trim($body['fromSeason']) : '';
+        if ($fromSeason === '' || strlen($fromSeason) > 80) {
+            (new Api_response())->error('invalid_season', 'Choose the season to copy.', 422);
+        }
+        $user = Auth_context::user();
+        $barangayId = $this->positive_integer($body['barangayId'] ?? null);
+        if ($user['role_slug'] === 'barangay_personnel') {
+            $barangayId = (int) $user['barangay_id'];
+        }
+        $this->call->model('Field_operations_model');
+        try {
+            $result = $this->Field_operations_model->copy_season($user, $fromSeason, $barangayId, !empty($body['commit']));
+        } catch (InvalidArgumentException $exception) {
+            (new Api_response())->error('invalid_season', $exception->getMessage(), 422);
+        }
+        (new Api_response())->success($result, !empty($body['commit']) ? 201 : 200);
+    }
+
     private function positive_integer($value)
     {
         $id = filter_var($value, FILTER_VALIDATE_INT);

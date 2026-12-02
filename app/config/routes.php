@@ -112,6 +112,10 @@ $router->post('/api/plantings/batch', 'Field_operations::batch_plantings')->midd
 $router->options('/api/farms/{id}/summary', 'Auth::options')->middleware('api_cors');
 $router->options('/api/farms/{id}/boundary', 'Auth::options')->middleware('api_cors');
 $router->options('/api/plantings/batch', 'Auth::options')->middleware('api_cors');
+$router->get('/api/plantings/seasons', 'Field_operations::planting_seasons')->middleware(['api_cors', 'auth', 'agriculture_staff']);
+$router->post('/api/plantings/copy-season', 'Field_operations::copy_season')->middleware(['api_cors', 'auth', 'agriculture_staff']);
+$router->options('/api/plantings/seasons', 'Auth::options')->middleware('api_cors');
+$router->options('/api/plantings/copy-season', 'Auth::options')->middleware('api_cors');
 $router->get('/api/agriculture/references', 'Crop_livestock::references')->middleware(['api_cors', 'auth', 'agriculture_staff']);
 $router->get('/api/crop-plantings', 'Crop_livestock::crops')->middleware(['api_cors', 'auth', 'rice_access']);
 $router->post('/api/crop-plantings', 'Crop_livestock::create_crop')->middleware(['api_cors', 'auth', 'agriculture_staff']);
