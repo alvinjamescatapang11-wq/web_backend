@@ -61,7 +61,7 @@ class Production_harvest_model extends Model
                     harvests.harvested_on, harvests.quantity, harvests.unit,
                     harvests.quality_notes, farms.farm_name, barangays.name AS barangay_name,
                     CONCAT(farmers.first_name, \' \', farmers.last_name) AS farmer_name,
-                    COALESCE(crop_types.name, rice_varieties.name) AS crop_name
+                    COALESCE(crop_types.name, rice_varieties.name, production_crops.name, production_rice.name) AS crop_name
              FROM harvests
              INNER JOIN farmers ON farmers.id = harvests.farmer_id
                 AND farmers.barangay_id = harvests.barangay_id
@@ -74,6 +74,10 @@ class Production_harvest_model extends Model
              LEFT JOIN rice_plantings ON rice_plantings.id = harvests.rice_planting_id
                 AND rice_plantings.barangay_id = harvests.barangay_id
              LEFT JOIN rice_varieties ON rice_varieties.id = rice_plantings.rice_variety_id
+             LEFT JOIN production ON production.id = harvests.production_id
+                AND production.barangay_id = harvests.barangay_id
+             LEFT JOIN crop_types AS production_crops ON production_crops.id = production.crop_type_id
+             LEFT JOIN rice_varieties AS production_rice ON production_rice.id = production.rice_variety_id
              WHERE harvests.deleted_at IS NULL AND farmers.deleted_at IS NULL'
              . ($scope ? ' AND ' . implode(' AND ', $scope) : '') . '
              ORDER BY harvests.harvested_on DESC, harvests.id DESC',
@@ -89,7 +93,7 @@ class Production_harvest_model extends Model
         $params = array_merge([$yearStart, $yearEnd], $params);
         $rows = $this->db->raw(
             'SELECT barangays.name AS barangay_name,
-                    COALESCE(crop_types.name, rice_varieties.name, \'Unspecified commodity\') AS commodity,
+                    COALESCE(crop_types.name, rice_varieties.name, production_crops.name, production_rice.name, \'Unspecified commodity\') AS commodity,
                     harvests.unit, COUNT(*) AS harvest_count,
                     SUM(harvests.quantity) AS total_quantity
              FROM harvests
@@ -100,6 +104,10 @@ class Production_harvest_model extends Model
              LEFT JOIN rice_plantings ON rice_plantings.id = harvests.rice_planting_id
                 AND rice_plantings.barangay_id = harvests.barangay_id
              LEFT JOIN rice_varieties ON rice_varieties.id = rice_plantings.rice_variety_id
+             LEFT JOIN production ON production.id = harvests.production_id
+                AND production.barangay_id = harvests.barangay_id
+             LEFT JOIN crop_types AS production_crops ON production_crops.id = production.crop_type_id
+             LEFT JOIN rice_varieties AS production_rice ON production_rice.id = production.rice_variety_id
              WHERE harvests.deleted_at IS NULL
                AND harvests.harvested_on >= ? AND harvests.harvested_on < ?'
              . ($scope ? ' AND ' . implode(' AND ', $scope) : '') . '
@@ -172,7 +180,7 @@ class Production_harvest_model extends Model
         $rows = $this->db->raw(
             'SELECT YEAR(harvests.harvested_on) AS year,
                     barangays.name AS barangay_name,
-                    COALESCE(crop_types.name, rice_varieties.name, \'Unspecified commodity\') AS commodity,
+                    COALESCE(crop_types.name, rice_varieties.name, production_crops.name, production_rice.name, \'Unspecified commodity\') AS commodity,
                     harvests.unit, COUNT(*) AS harvest_count,
                     SUM(harvests.quantity) AS total_quantity
              FROM harvests
@@ -185,6 +193,10 @@ class Production_harvest_model extends Model
                 AND rice_plantings.barangay_id = harvests.barangay_id
                 AND rice_plantings.deleted_at IS NULL
              LEFT JOIN rice_varieties ON rice_varieties.id = rice_plantings.rice_variety_id
+             LEFT JOIN production ON production.id = harvests.production_id
+                AND production.barangay_id = harvests.barangay_id
+             LEFT JOIN crop_types AS production_crops ON production_crops.id = production.crop_type_id
+             LEFT JOIN rice_varieties AS production_rice ON production_rice.id = production.rice_variety_id
              WHERE harvests.deleted_at IS NULL
                AND harvests.harvested_on >= ? AND harvests.harvested_on < ?'
              . ($scope ? ' AND ' . implode(' AND ', $scope) : '') . '
