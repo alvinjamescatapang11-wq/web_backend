@@ -176,6 +176,57 @@ class Operations extends Controller
         exit;
     }
 
+    public function update_calendar_event($id)
+    {
+        $eventId = $this->positive_integer($id);
+        if (!$eventId) {
+            (new Api_response())->error('invalid_id', 'The event ID is invalid.', 422);
+        }
+        $data = $this->calendar_event_input($this->json_body());
+        $this->call->model('Operations_model');
+        try {
+            $updated = $this->Operations_model->update_calendar_event(Auth_context::user(), $eventId, $data);
+        } catch (InvalidArgumentException $exception) {
+            (new Api_response())->error('invalid_event', $exception->getMessage(), 422);
+        }
+        if (!$updated) {
+            (new Api_response())->error('not_found', 'The event was not found or you cannot change it.', 404);
+        }
+        (new Api_response())->success(['id' => $eventId]);
+    }
+
+    public function delete_calendar_event($id)
+    {
+        $eventId = $this->positive_integer($id);
+        if (!$eventId) {
+            (new Api_response())->error('invalid_id', 'The event ID is invalid.', 422);
+        }
+        $this->call->model('Operations_model');
+        if (!$this->Operations_model->delete_calendar_event(Auth_context::user(), $eventId)) {
+            (new Api_response())->error('not_found', 'The event was not found or you cannot delete it.', 404);
+        }
+        (new Api_response())->success(['id' => $eventId, 'deleted' => true]);
+    }
+
+    private function calendar_event_input($body)
+    {
+        $data = [
+            'title' => $this->text_field($body['title'] ?? null, 200, 'title', true),
+            'description' => $this->text_field($body['description'] ?? null, 10000, 'description', false),
+            'eventType' => $this->text_field($body['eventType'] ?? null, 80, 'eventType', true),
+            'startsAt' => $this->datetime_field($body['startsAt'] ?? null, 'startsAt', true),
+            'endsAt' => $this->datetime_field($body['endsAt'] ?? null, 'endsAt', false),
+            'barangayId' => ($body['barangayId'] ?? '') === '' ? null : $this->positive_integer($body['barangayId']),
+        ];
+        if (($body['barangayId'] ?? '') !== '' && !$data['barangayId']) {
+            (new Api_response())->error('invalid_barangay', 'The barangay audience is invalid.', 422);
+        }
+        if ($data['endsAt'] !== null && $data['endsAt'] < $data['startsAt']) {
+            (new Api_response())->error('invalid_event_range', 'Event end must be after its start.', 422);
+        }
+        return $data;
+    }
+
     public function create_calendar_event()
     {
         $body = $this->json_body();

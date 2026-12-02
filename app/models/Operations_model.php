@@ -215,6 +215,12 @@ class Operations_model extends Model
             $params
         )->fetchAll(PDO::FETCH_ASSOC);
 
+        $isCao = in_array($user['role_slug'], ['cao_admin', 'cao_staff'], true);
+        foreach ($events as &$event) {
+            $event['can_edit'] = $isCao || ($user['role_slug'] === 'barangay_personnel'
+                && $event['barangay_id'] !== null && (int) $event['barangay_id'] === (int) $user['barangay_id']);
+        }
+        unset($event);
         $events = array_merge($events, $this->system_schedule_events($user));
         usort($events, function ($a, $b) {
             return strcmp((string) $b['starts_at'], (string) $a['starts_at']);
@@ -407,6 +413,85 @@ class Operations_model extends Model
             }
         }
         return $events;
+    }
+
+    /**
+     * CAO admin and staff may change any office event; barangay personnel only
+     * events for their own barangay. Farmers never reach these methods.
+     */
+    private function editable_event(array $user, $eventId)
+    {
+        $event = $this->db->raw(
+            'SELECT id, barangay_id, title, description, event_type, starts_at, ends_at
+             FROM calendar_events WHERE id = ? LIMIT 1',
+            [(int) $eventId]
+        )->fetch(PDO::FETCH_ASSOC);
+        if (!$event) {
+            return null;
+        }
+        if (in_array($user['role_slug'], ['cao_admin', 'cao_staff'], true)) {
+            return $event;
+        }
+        if ($user['role_slug'] === 'barangay_personnel' && $event['barangay_id'] !== null
+            && (int) $event['barangay_id'] === (int) $user['barangay_id']) {
+            return $event;
+        }
+        return null;
+    }
+
+    public function update_calendar_event(array $user, $eventId, array $data)
+    {
+        $event = $this->editable_event($user, $eventId);
+        if (!$event) {
+            return false;
+        }
+        $barangayId = $user['role_slug'] === 'barangay_personnel' ? (int) $user['barangay_id'] : $data['barangayId'];
+        if ($barangayId !== null && !$this->db->raw(
+            'SELECT id FROM barangays WHERE id = ? AND is_active = 1 AND deleted_at IS NULL LIMIT 1', [$barangayId]
+        )->fetchColumn()) {
+            throw new InvalidArgumentException('Choose an active barangay audience.');
+        }
+        $this->db->transaction();
+        try {
+            $this->db->raw(
+                'UPDATE calendar_events SET barangay_id = ?, title = ?, description = ?, event_type = ?,
+                        starts_at = ?, ends_at = ?, updated_at = UTC_TIMESTAMP()
+                 WHERE id = ?',
+                [$barangayId, $data['title'], $data['description'], $data['eventType'], $data['startsAt'], $data['endsAt'], (int) $eventId]
+            );
+            (new Audit_logger($this->db))->record(
+                (int) $user['id'], $user['role_slug'], $barangayId, 'update', 'calendar_events', (int) $eventId,
+                ['title' => $event['title'], 'starts_at' => $event['starts_at'], 'ends_at' => $event['ends_at'], 'barangay_id' => $event['barangay_id']],
+                ['title' => $data['title'], 'starts_at' => $data['startsAt'], 'ends_at' => $data['endsAt'], 'barangay_id' => $barangayId]
+            );
+            $this->db->commit();
+            return true;
+        } catch (Throwable $exception) {
+            $this->db->roll_back();
+            throw $exception;
+        }
+    }
+
+    public function delete_calendar_event(array $user, $eventId)
+    {
+        $event = $this->editable_event($user, $eventId);
+        if (!$event) {
+            return false;
+        }
+        $this->db->transaction();
+        try {
+            $this->db->raw('DELETE FROM calendar_events WHERE id = ?', [(int) $eventId]);
+            // The audit row keeps a full copy of the deleted event.
+            (new Audit_logger($this->db))->record(
+                (int) $user['id'], $user['role_slug'], $event['barangay_id'] === null ? null : (int) $event['barangay_id'],
+                'delete', 'calendar_events', (int) $eventId, $event, null
+            );
+            $this->db->commit();
+            return true;
+        } catch (Throwable $exception) {
+            $this->db->roll_back();
+            throw $exception;
+        }
     }
 
     public function create_calendar_event(array $user, array $data)

@@ -169,6 +169,9 @@ $router->delete('/api/calendar/feed-token', 'Operations::revoke_calendar_feed_to
 // ".ics" suffix is captured with the token and removed in the controller.
 $router->get('/api/calendar/feed/{token}', 'Operations::calendar_feed');
 $router->options('/api/calendar/feed-token', 'Auth::options')->middleware('api_cors');
+$router->patch('/api/calendar/events/{id}', 'Operations::update_calendar_event')->middleware(['api_cors', 'auth', 'agriculture_staff']);
+$router->delete('/api/calendar/events/{id}', 'Operations::delete_calendar_event')->middleware(['api_cors', 'auth', 'agriculture_staff']);
+$router->options('/api/calendar/events/{id}', 'Auth::options')->middleware('api_cors');
 $router->get('/api/admin/audit-logs', 'Operations::audit_logs')->middleware(['api_cors', 'auth', 'cao_admin']);
 $router->options('/api/notifications', 'Auth::options')->middleware('api_cors');
 $router->options('/api/notifications/{id}/read', 'Auth::options')->middleware('api_cors');
