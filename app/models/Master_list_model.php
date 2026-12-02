@@ -178,6 +178,9 @@ class Master_list_model extends Model
         if ($existingFarm) {
             foreach ($row['farm'] as $column => $value) {
                 if ($value === null || $column === 'farm_name') continue;
+                // A parcel outline drawn on the map measures the area more
+                // precisely than a typed figure, so the list does not replace it.
+                if ($column === 'area_hectares' && !empty($existingFarm['boundary_geojson'])) continue;
                 $current = $existingFarm[$column];
                 $differs = is_float($value) ? ($current === null || abs((float) $current - $value) > 0.0000001) : (string) $current !== (string) $value;
                 if ($differs) $farmUpdates[$column] = $value;
