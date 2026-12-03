@@ -183,6 +183,7 @@ $router->get('/api/rice-varieties', 'Rice::varieties')->middleware(['api_cors', 
 $router->get('/api/rice-stages', 'Rice::stages')->middleware(['api_cors', 'auth', 'rice_access']);
 $router->get('/api/rice-plantings', 'Rice::plantings')->middleware(['api_cors', 'auth', 'rice_access']);
 $router->post('/api/rice-plantings', 'Rice::create_planting')->middleware(['api_cors', 'auth', 'rice_management']);
+$router->get('/api/rice-monitoring/board', 'Rice::board')->middleware(['api_cors', 'auth', 'rice_access']);
 $router->get('/api/rice-monitoring', 'Rice::monitoring')->middleware(['api_cors', 'auth', 'rice_access']);
 $router->post('/api/rice-monitoring', 'Rice::submit_monitoring')->middleware(['api_cors', 'auth', 'rice_access']);
 $router->patch('/api/rice-monitoring/{id}', 'Rice::review_monitoring')->middleware(['api_cors', 'auth', 'rice_review']);
@@ -190,6 +191,7 @@ $router->options('/api/rice-varieties', 'Auth::options')->middleware('api_cors')
 $router->options('/api/rice-stages', 'Auth::options')->middleware('api_cors');
 $router->options('/api/rice-plantings', 'Auth::options')->middleware('api_cors');
 $router->options('/api/rice-monitoring', 'Auth::options')->middleware('api_cors');
+$router->options('/api/rice-monitoring/board', 'Auth::options')->middleware('api_cors');
 $router->options('/api/rice-monitoring/{id}', 'Auth::options')->middleware('api_cors');
 $router->get('/api/admin/users', 'User_management::index')->middleware(['api_cors', 'auth', 'cao_admin']);
 $router->get('/api/admin/users/options', 'User_management::options')->middleware(['api_cors', 'auth', 'cao_admin']);

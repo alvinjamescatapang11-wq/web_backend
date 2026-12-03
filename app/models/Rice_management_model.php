@@ -80,6 +80,81 @@ class Rice_management_model extends Model
         ];
     }
 
+    /**
+     * Every rice planting that is still growing, in the user's scope, with
+     * its estimated stage timeline and latest field report; plus the seed
+     * varieties and stages that explain them.
+     */
+    public function board(array $user)
+    {
+        require_once APP_DIR . 'models/Field_operations_model.php';
+        [$scopeSql, $scopeParams] = $this->scope($user, 'rice_plantings');
+        $where = implode(' AND ', array_merge(
+            ['rice_plantings.deleted_at IS NULL', "rice_plantings.status NOT IN ('harvested', 'failed', 'cancelled')"],
+            $scopeSql
+        ));
+        $rows = $this->db->raw(
+            'SELECT rice_plantings.id, rice_plantings.barangay_id, rice_plantings.farmer_id,
+                    rice_plantings.farm_id, rice_plantings.rice_variety_id,
+                    rice_plantings.planting_date,
+                    COALESCE(rice_plantings.expected_maturity_date,
+                             rice_plantings.planting_date + INTERVAL rice_varieties.growth_duration_days DAY) AS expected_maturity_date,
+                    rice_plantings.area_hectares, rice_plantings.season, rice_plantings.status,
+                    rice_varieties.name AS variety_name, rice_varieties.growth_duration_days,
+                    barangays.name AS barangay_name, farms.farm_name,
+                    CONCAT(farmers.first_name, \' \', farmers.last_name) AS farmer_name
+             FROM rice_plantings
+             INNER JOIN rice_varieties ON rice_varieties.id = rice_plantings.rice_variety_id
+             INNER JOIN farmers ON farmers.id = rice_plantings.farmer_id
+             INNER JOIN farms ON farms.id = rice_plantings.farm_id
+             INNER JOIN barangays ON barangays.id = rice_plantings.barangay_id
+             WHERE ' . $where . '
+             ORDER BY rice_plantings.planting_date ASC, rice_plantings.id ASC
+             LIMIT 3000',
+            $scopeParams
+        )->fetchAll(PDO::FETCH_ASSOC);
+
+        $reports = [];
+        $ids = array_map('intval', array_column($rows, 'id'));
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $found = $this->db->raw(
+                'SELECT submissions.rice_planting_id, submissions.observed_on, submissions.status,
+                        rice_stages.id AS stage_id, rice_stages.name AS stage
+                 FROM rice_monitoring_submissions AS submissions
+                 INNER JOIN rice_stages ON rice_stages.id = submissions.rice_stage_id
+                 WHERE submissions.status IN (\'approved\', \'pending\')
+                   AND submissions.rice_planting_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')
+                 ORDER BY submissions.observed_on DESC, submissions.id DESC',
+                $chunk
+            )->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($found as $report) {
+                $key = (int) $report['rice_planting_id'];
+                if ($report['status'] === 'approved' && !isset($reports[$key]['approved'])) {
+                    $reports[$key]['approved'] = $report;
+                }
+                if ($report['status'] === 'pending') {
+                    $reports[$key]['pending'] = ($reports[$key]['pending'] ?? 0) + 1;
+                }
+            }
+        }
+        foreach ($rows as &$row) {
+            $row['estimated_stage'] = Field_operations_model::estimate_rice_stage($row['planting_date'], $row['expected_maturity_date']);
+            $row['latest_report'] = $reports[(int) $row['id']]['approved'] ?? null;
+            $row['pending_reports'] = $reports[(int) $row['id']]['pending'] ?? 0;
+        }
+        unset($row);
+
+        $varieties = array_values(array_filter($this->varieties(), function ($variety) {
+            return !(int) $variety['is_sample'] && $variety['growth_duration_days'];
+        }));
+        foreach ($varieties as &$variety) {
+            $variety['stage_days'] = Field_operations_model::rice_stage_days($variety['growth_duration_days']);
+        }
+        unset($variety);
+
+        return ['plantings' => $rows, 'varieties' => $varieties, 'stages' => $this->stages()];
+    }
+
     public function create_planting(array $user, array $data)
     {
         $barangayId = $user['role_slug'] === 'barangay_personnel'

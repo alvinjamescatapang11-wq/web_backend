@@ -9,24 +9,37 @@ require_once APP_DIR . 'libraries/Audit_logger.php';
  */
 class Field_operations_model extends Model
 {
-    // Share of the variety's growth duration at which each stage begins.
-    // An estimate for planning; field monitoring reports confirm the stage.
-    const STAGE_STARTS = [
-        [1, 'Seedling', 0.00],
-        [2, 'Tillering', 0.15],
-        [3, 'Booting', 0.40],
-        [4, 'Heading', 0.55],
-        [5, 'Ripening', 0.70],
-        [6, 'Harvest', 1.00],
-    ];
-
     public function __construct()
     {
         parent::__construct();
         lava_instance()->call->database();
     }
 
-    /** Estimated growth stage of a rice planting on a given day (Asia/Manila). */
+    // Rice stages, matching the rice_stages reference table.
+    const STAGE_NAMES = [1 => 'Seedling', 2 => 'Tillering', 3 => 'Booting', 4 => 'Heading', 5 => 'Ripening', 6 => 'Ready for harvest'];
+
+    /**
+     * Day (counted from planting) on which each stage begins, for a variety
+     * with the given growth duration. Across varieties the reproductive phase
+     * (panicle forming to flowering) takes about 35 days and ripening about
+     * 30 days (IRRI / PhilRice); only the vegetative phase is longer or shorter
+     * with the variety. So the later stages are counted back from maturity.
+     */
+    public static function rice_stage_days($duration)
+    {
+        $d = max(30, (int) $duration);
+        $tillering = min(21, (int) floor($d * 0.18));
+        $booting = max($tillering + 1, $d - 65);
+        $heading = max($booting + 1, $d - 30);
+        $ripening = max($heading + 1, $d - 20);
+        return [1 => 0, 2 => $tillering, 3 => $booting, 4 => $heading, 5 => $ripening, 6 => $d];
+    }
+
+    /**
+     * Estimated growth stage of a rice planting on a given day (Asia/Manila):
+     * the day count, the current and next stage, and the date each stage
+     * begins. An estimate for planning; field monitoring reports confirm it.
+     */
     public static function estimate_rice_stage($plantingDate, $maturityDate, $today = null)
     {
         if (!$plantingDate || !$maturityDate) {
@@ -38,21 +51,36 @@ class Field_operations_model extends Model
         $now = $today ? new DateTimeImmutable($today, $zone) : new DateTimeImmutable('today', $zone);
         $duration = max(1, (int) $start->diff($end)->format('%r%a'));
         $elapsed = (int) $start->diff($now)->format('%r%a');
-        if ($elapsed < 0) {
-            return ['id' => null, 'name' => 'Not yet planted', 'progress' => 0, 'daysToMaturity' => $duration - $elapsed];
+
+        $timeline = [];
+        foreach (self::rice_stage_days($duration) as $id => $day) {
+            $timeline[] = [
+                'id' => $id,
+                'name' => self::STAGE_NAMES[$id],
+                'startDay' => $day,
+                'date' => $start->modify('+' . $day . ' days')->format('Y-m-d'),
+            ];
         }
-        $fraction = $elapsed / $duration;
-        $stage = self::STAGE_STARTS[0];
-        foreach (self::STAGE_STARTS as $candidate) {
-            if ($fraction >= $candidate[2]) {
-                $stage = $candidate;
+        $current = 0;
+        foreach ($timeline as $index => $stage) {
+            if ($elapsed >= $stage['startDay']) {
+                $current = $index + 1;
             }
         }
+        $next = $timeline[$current] ?? null;
+        if ($next) {
+            $next['inDays'] = $next['startDay'] - $elapsed;
+        }
+
         return [
-            'id' => $stage[0],
-            'name' => $stage[0] === 6 ? 'Ready for harvest' : $stage[1],
-            'progress' => (int) min(100, round($fraction * 100)),
+            'id' => $current ?: null,
+            'name' => $current ? self::STAGE_NAMES[$current] : 'Not yet planted',
+            'progress' => (int) max(0, min(100, round($elapsed / $duration * 100))),
+            'day' => max(0, $elapsed),
+            'totalDays' => $duration,
             'daysToMaturity' => $duration - $elapsed,
+            'next' => $next,
+            'timeline' => $timeline,
         ];
     }
 

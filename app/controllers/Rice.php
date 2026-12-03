@@ -59,6 +59,12 @@ class Rice extends Controller
         (new Api_response())->success($result, 201);
     }
 
+    public function board()
+    {
+        $this->call->model('Rice_management_model');
+        (new Api_response())->success($this->Rice_management_model->board(Auth_context::user()));
+    }
+
     public function monitoring()
     {
         $page = $this->query_integer('page', 1, 1, 100000);
